@@ -4,7 +4,7 @@ import SiteFooter from "../components/site/SiteFooter";
 import RichText, { LegalLinkVersionContext, PENDING_LEGEND_ID, Pending } from "./RichText";
 import TerminosBody from "./TerminosBody";
 import ReglasBody from "./ReglasBody";
-import { REGLAS_VERSIONS, TERMINOS_VERSIONS } from "./content/versions";
+import { REGLAS_VERSIONS, TERMINOS_VERSIONS, type Versioned } from "./content/versions";
 import { LEGAL_PATHS, legalVersionHref, rulesIds, termsIds, type LegalDocId } from "./model";
 import { reducedMotion, useHashTargets, useScrollSpy } from "./useLegalNav";
 import { trackStickyHeader } from "../lib/stickyHeader";
@@ -24,17 +24,17 @@ type DocMeta = {
   hasPending: boolean;
   toc: TocItem[];
   body: ReactNode;
-  /** Every version of this document, latest first; review status is independent. */
-  versions: { version: string; effective: string; reviewNotice?: string }[];
+  /** Governing version first; a preview is neither current nor historical. */
+  versions: Versioned<unknown>[];
 };
 
-/** The requested version (?version=<fecha>), or the latest published/review version. */
+/** The requested version (?version=<fecha>), or the governing version. */
 function pick<T extends { version: string }>(versions: T[]): T {
   const wanted = new URLSearchParams(window.location.search).get("version");
   return versions.find((v) => v.version === wanted) ?? versions[0];
 }
 
-/** Plain latest URLs stay simple; explicit version URLs retain their companion version. */
+/** Plain URLs stay simple; explicit version URLs retain their companion version. */
 function explicitVersion(version: string): string | undefined {
   return new URLSearchParams(window.location.search).get("version") === version ? version : undefined;
 }
@@ -92,7 +92,10 @@ export default function LegalPage({ doc }: { doc: LegalDocId }) {
   const { t, lang } = useLang();
   const L = t.legal;
   const [meta] = useState(() => docMeta(doc));
-  const archived = meta.version !== meta.versions[0].version;
+  const governing = meta.versions[0];
+  const proposal = meta.versions.find((v) => v.preview);
+  const isPreview = meta.version === proposal?.version;
+  const archived = !isPreview && meta.version !== governing.version;
   const other = DOC_ORDER.find((d) => d !== doc)!;
   const otherTitle = (d: LegalDocId) => (d === "terminos" ? t.footer.terms : t.footer.rules);
 
@@ -138,7 +141,7 @@ export default function LegalPage({ doc }: { doc: LegalDocId }) {
                 <span lang={lang}>{L.version}</span> {meta.version}
               </span>
               <span className="glass-quiet glass-pill px-4 py-2 font-mono text-[11.5px] tracking-[.04em] text-ink/80 shadow-none">
-                <span lang={meta.reviewNotice ? "es" : lang}>{meta.reviewNotice ? "Fecha prevista, sujeta a aprobación" : L.effective}</span>: <RichText text={meta.effective} />
+                <span lang={meta.reviewNotice ? "es" : lang}>{isPreview ? "Vigencia" : meta.reviewNotice ? "Fecha prevista, sujeta a aprobación" : L.effective}</span>: <RichText text={meta.effective} />
               </span>
               {meta.reviewNotice && (
                 <span lang="es" className="rounded-full border border-[#8a4b16] bg-[#fff2df] px-4 py-2 font-mono text-[11.5px] font-bold text-[#754016] print:bg-transparent print:text-black">
@@ -160,6 +163,26 @@ export default function LegalPage({ doc }: { doc: LegalDocId }) {
               <aside lang="es" aria-label="Estado de revisión" className="legal-review-notice mt-6 max-w-[700px] rounded-[var(--radius-surface)] border-2 border-[#8a4b16] bg-[#fff2df] px-5 py-4 text-[14px] leading-[1.65] text-[#603710] print:break-inside-avoid print:bg-transparent print:text-black max-md:text-[15px]">
                 <strong className="mb-1 block font-semibold">Borrador para revisión · Aún no habilitado para aceptación</strong>
                 <RichText text={meta.reviewNotice} />
+                {isPreview && (
+                  <a href={legalVersionHref(LEGAL_PATHS[doc], governing.version)} className="mt-2 block font-semibold underline underline-offset-[3px]">
+                    Ver la versión vigente ({governing.version})
+                  </a>
+                )}
+              </aside>
+            )}
+
+            {!archived && !isPreview && proposal && (
+              <aside lang="es" aria-label="Propuesta sobre reservas" className="legal-noprint mt-6 max-w-[700px] rounded-[var(--radius-surface)] border border-ink px-5 py-4 text-[14px] leading-[1.65] text-ink max-md:text-[15px]">
+                <strong className="mb-1 block font-semibold">Reservas y cancelaciones · Propuesta sin vigencia</strong>
+                La propuesta explica cómo reservar y validar el ingreso, qué plazos se aplican y cómo se tratan las ausencias. Sus condiciones actuales siguen vigentes.
+                <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-semibold underline-offset-[3px]">
+                  <a className="underline" href={legalVersionHref(LEGAL_PATHS[doc], proposal.version)}>
+                    Consultar propuesta ({proposal.version})
+                  </a>
+                  <a className="underline" href={legalVersionHref(LEGAL_PATHS[doc], governing.version)}>
+                    Versión vigente ({governing.version})
+                  </a>
+                </div>
               </aside>
             )}
 
@@ -181,7 +204,7 @@ export default function LegalPage({ doc }: { doc: LegalDocId }) {
                       ES
                     </span>
                     <span>
-                      <strong className="font-semibold text-ink">{L.spanishOnlyTitle}.</strong> {L.spanishOnlyBody}
+                      <strong className="font-semibold text-ink">{L.spanishOnlyTitle}.</strong> {isPreview ? L.spanishPreviewBody : L.spanishOnlyBody}
                     </span>
                   </p>
                 )}
@@ -288,7 +311,11 @@ function VersionHistory({ meta, path, lang }: { meta: DocMeta; path: string; lan
                 {L.version} {v.version}
               </a>
               <span className="text-ink/75">
-                <span lang={v.reviewNotice ? "es" : lang}>{v.reviewNotice ? "Fecha prevista" : L.effective}</span>: <span lang="es">{v.effective}</span>
+                {v.preview ? (
+                  <span lang="es">Sin fecha de entrada en vigor</span>
+                ) : (
+                  <><span lang={v.reviewNotice ? "es" : lang}>{v.reviewNotice ? "Fecha prevista" : L.effective}</span>: <span lang="es">{v.effective}</span></>
+                )}
               </span>
               {v.reviewNotice && (
                 <span lang="es" className="rounded-full border border-[#8a4b16] px-2 py-[2px] font-mono text-[10px] font-bold uppercase tracking-[.08em] text-[#754016] print:text-black">

@@ -524,6 +524,38 @@ try {
     await page.close();
   }
 
+  // A future notice must not displace the terms governing the plain URLs.
+  for (const [doc, path] of Object.entries(PAGES)) {
+    const { page, errors } = await open(path, { width: 375, height: 812 });
+    const governing = path + "?version=2026-10-12";
+    const proposal = path + "?version=2026-12-14";
+    const companion = doc === "terminos" ? PAGES.reglas : PAGES.terminos;
+    const clause = doc === "terminos" ? "#clausula-11-2" : "#regla-7-1";
+    const original = await page.$eval(clause, (node) => node.innerText);
+    check(doc + ": plain URL keeps the governing version and links both dated documents", await page.evaluate((governing, proposal) =>
+      document.querySelector('#versiones [aria-current="page"]').getAttribute("href") === governing &&
+      [governing, proposal].every((href) => document.querySelector('article header a[href="' + href + '"]')) &&
+      !document.querySelector(".legal-review-notice"), governing, proposal));
+    await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click('article header a[href="' + proposal + '"]')]);
+    check(doc + ": preview is not effective, preserves companion version, and fits mobile", await page.evaluate((clause, companion) => {
+      const notice = document.querySelector(".legal-review-notice")?.innerText ?? "";
+      const policy = document.querySelector(clause).innerText;
+      return notice.includes("sin fecha de entrada en vigor") && notice.includes("treinta días naturales") &&
+        notice.includes("aceptación individual") && !document.body.innerText.includes("Versión anterior") &&
+        /veinticuatro/.test(policy) && /más favorable de doce horas/.test(policy) &&
+        !!document.querySelector('#documento a[href^="' + companion + '?version=2026-12-14#"]') &&
+        document.documentElement.scrollWidth <= innerWidth;
+    }, clause, companion));
+    await page.emulateMediaType("print");
+    check(doc + ": proposal warning is visible in print", await page.evaluate(() =>
+      !!document.querySelector(".legal-review-notice")?.offsetHeight));
+    await page.emulateMediaType("screen");
+    await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click('.legal-review-notice a[href="' + governing + '"]')]);
+    check(doc + ": return link opens the original clause without the proposal warning",
+      (await page.$eval(clause, (node) => node.innerText)) === original && !(await page.$(".legal-review-notice")) && errors.length === 0, errors);
+    await page.close();
+  }
+
   // ── 12d. Privacy policy, review status and immutable companions ─
   {
     const { page } = await open(PAGES.terminos);
